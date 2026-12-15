@@ -1,0 +1,9 @@
+{
+  "name": "PyTorch",
+  "image": "ghcr.io/bare-devcontainer/uv:trixie",
+  "remoteUser": "dev",
+  "postCreateCommand": "uv sync --python 3.12 --no-dev",
+  "mounts": [
+    "source=${devcontainerId}-uv-cache,target=/home/dev/.cache/uv,type=volume"
+  ]
+}
