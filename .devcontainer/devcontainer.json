@@ -5,5 +5,8 @@
   "postCreateCommand": "uv sync --python 3.12 --no-dev",
   "mounts": [
     "source=${devcontainerId}-uv-cache,target=/home/dev/.cache/uv,type=volume"
-  ]
+  ],
+  "features": {
+  "ghcr.io/devcontainers/features/git-lfs:1": {}
+},
 }
