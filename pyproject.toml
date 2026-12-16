@@ -1,25 +1,38 @@
 [project]
 name = "ai-for-shm"
 version = "0.1.0"
-description = "Add your description here"
+description = "A two-accelerometer bridge monitoring workshop"
 readme = "README.md"
 authors = [
     { name = "YacineBel-Hadj", email = "108869325+YacineBelHadj@users.noreply.github.com" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.13,<3.14"
 dependencies = [
-    "dynaresp>=0.6.0",
-    "matplotlib>=3.11.2",
-    "optuna>=5.1.0",
-    "pandas>=3.1.2",
-    "scikit-learn>=1.10.0",
-    "scipy>=1.18.1",
-    "torch[cpu]>=2.15.0",
+    "dynaresp[optuna]==0.6.0",
+    "ipykernel",
+    "ipywidgets",
+    "matplotlib",
+    "matplotlib-inline",
+    "nbconvert",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+    "scipy",
+    "threadpoolctl",
+    "torch>=2.6",
 ]
 
 [project.scripts]
 ai-for-shm = "ai_for_shm:main"
 
 [build-system]
-requires = ["uv_build>=0.13.15,<0.14.0"]
+requires = ["uv_build>=0.13.15,<0.14"]
 build-backend = "uv_build"
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux' or sys_platform == 'win32'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

@@ -1,2 +1,2 @@
 def main() -> None:
-    print("Hello from ai-for-shm!")
+    print("Open notebooks/bridge_monitoring_ae.ipynb and run all cells with the project kernel.")
