@@ -7,6 +7,25 @@
     "source=${devcontainerId}-uv-cache,target=/home/dev/.cache/uv,type=volume"
   ],
   "features": {
-  "ghcr.io/devcontainers/features/git-lfs:1": {}
-},
+    "ghcr.io/devcontainers/features/git-lfs:1": {}
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-toolsai.jupyter",
+        "charliermarsh.ruff",
+        "GitHub.github-vscode-theme"
+      ],
+      "settings": {
+        "editor.fontSize": 15,
+        "editor.guides.bracketPairs": "active",
+        "notebook.lineNumbers": "on",
+        "notebook.formatOnSave.enabled": true,
+        "[python]": {
+          "editor.defaultFormatter": "charliermarsh.ruff"
+        }
+      }
+    }
+  }
 }
