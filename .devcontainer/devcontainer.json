@@ -1,8 +1,8 @@
 {
-  "name": "PyTorch",
+  "name": "AI for SHM",
   "image": "ghcr.io/bare-devcontainer/uv:trixie",
   "remoteUser": "dev",
-  "postCreateCommand": "uv sync --python 3.12 --no-dev",
+  "postCreateCommand": "uv sync --locked --python 3.13",
   "mounts": [
     "source=${devcontainerId}-uv-cache,target=/home/dev/.cache/uv,type=volume"
   ],
@@ -24,7 +24,8 @@
         "notebook.formatOnSave.enabled": true,
         "[python]": {
           "editor.defaultFormatter": "charliermarsh.ruff"
-        }
+        },
+        "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python"
       }
     }
   }
