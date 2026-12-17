@@ -1157,7 +1157,8 @@ def bridge_player(payload):
         }
     }
     function tick(now) {
-        const elapsed = Math.min(now - lastTick, 100) / 1000;
+        // The first animation timestamp can precede the Play click.
+        const elapsed = Math.max(0, Math.min(now - lastTick, 100)) / 1000;
         lastTick = now;
         frame += elapsed * (replay ? data.rate * Number(speed.value) : 120);
         if (frame > slider.max) frame = 0;
