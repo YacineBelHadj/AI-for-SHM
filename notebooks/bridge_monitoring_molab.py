@@ -51,8 +51,8 @@ def _():
         A cyclist and a runner cross the same 12 m footbridge. Two accelerometers record very different
         vibrations. Which differences tell you **who crossed**, and which might tell you **the bridge changed**?
 
-        Start by moving a sensor. You can try the wind and crossing experiments immediately.
-        For the monitoring exercises, choose a campaign size and press **Run monitoring campaign**.
+        Move two sensors to catch all eight modes, then replay a crossing in slow motion.
+        Press **Run monitoring campaign** to hunt for damage in a longer record.
         """),
     ])
     return
@@ -64,7 +64,7 @@ def _():
     return
 
 
-@app.function
+@app.function(hide_code=True)
 def make_beam(temperature=15.0, stiffness_loss=0.0, damping=0.0, n_modes=8):
     return dr.Beam(
         length=12.0, section=("rectangular", 0.28, 0.22),
@@ -74,12 +74,12 @@ def make_beam(temperature=15.0, stiffness_loss=0.0, damping=0.0, n_modes=8):
     )
 
 
-@app.function
+@app.function(hide_code=True)
 def time_grid(rate):
     return np.arange(8 * rate) / rate
 
 
-@app.function
+@app.function(hide_code=True)
 def run_case(beam, load, positions, rate):
     spec = dr.SimulationSpec(
         system=beam, load=load,
@@ -89,7 +89,7 @@ def run_case(beam, load, positions, rate):
     return dr.run_simulation(spec, seed=42)
 
 
-@app.function
+@app.function(hide_code=True)
 def fft_amplitude(signal, rate):
     n = signal.shape[-1]
     window = np.hanning(n)
@@ -99,13 +99,13 @@ def fft_amplitude(signal, rate):
     return np.fft.rfftfreq(n, 1 / rate), amplitude
 
 
-@app.function
+@app.function(hide_code=True)
 def sensor_recording(values, output_rate=128):
     """Filter the 512 Hz simulation along time, then decimate."""
     return resample_poly(values, up=1, down=512 // output_rate, axis=-1)
 
 
-@app.function
+@app.function(hide_code=True)
 def response_figure(force, acceleration, positions, rate):
     fig = Figure(figsize=(10, 5.3), layout="constrained")
     axes = fig.subplots(2, 2, sharex="col")
@@ -118,7 +118,11 @@ def response_figure(force, acceleration, positions, rate):
             axes[row, 1].plot(hz, amps[i], color=color, lw=0.85, label=label)
         axes[row, 0].set_ylabel(unit)
         axes[row, 1].set_ylabel(unit)
-    axes[1, 1].set_yscale("log")
+    if np.any(acceleration):
+        axes[1, 1].set_yscale("log")
+    else:
+        axes[1, 1].text(0.5, 0.25, "Both supports stay still. Move a sensor inward.",
+                        transform=axes[1, 1].transAxes, ha="center", fontsize=9)
     axes[1, 1].legend()
     axes[0, 0].set_title("Time histories")
     axes[0, 1].set_title("One-sided amplitudes")
@@ -127,10 +131,10 @@ def response_figure(force, acceleration, positions, rate):
     return fig
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _():
     beam = make_beam()
-    span_grid = np.linspace(0, 12, 121)
+    span_grid = np.linspace(0, 12, 241)
     modes = beam.modal_analysis(span_grid)
     return beam, modes, span_grid
 
@@ -140,32 +144,58 @@ def _():
     mode = mo.ui.slider(1, 8, value=3, label="Bending mode", show_value=True)
     sensor_a = mo.ui.slider(0, 12, step=0.25, value=3, label="Sensor 1 (m)", show_value=True, debounce=True)
     sensor_b = mo.ui.slider(0, 12, step=0.25, value=6, label="Sensor 2 (m)", show_value=True, debounce=True)
-    mo.vstack([mo.md("## Where can a sensor see a mode?"), mo.hstack([mode, sensor_a, sensor_b])])
+    mo.vstack([mo.md("## Where can a sensor see a mode?"),
+               mo.hstack([mode, sensor_a, sensor_b], wrap=True)])
     return mode, sensor_a, sensor_b
 
 
-@app.cell
-def _(mode, modes, sensor_a, sensor_b, span_grid):
+@app.cell(hide_code=True)
+def _(sensor_a, sensor_b):
     sensor_positions = [sensor_a.value, sensor_b.value]
-    _i = mode.value - 1
-    _shape = modes.mode_shapes[_i] / np.max(np.abs(modes.mode_shapes[_i]))
-    _fig = Figure(figsize=(9, 2.8), layout="constrained")
-    _ax = _fig.subplots()
-    _ax.plot(span_grid, _shape, color="0.35")
-    _ax.axhline(0, lw=0.8, color="0.65")
-    for _j, _x in enumerate(sensor_positions):
-        _y = np.interp(_x, span_grid, _shape)
-        _ax.scatter(_x, _y, color=f"C{_j}", label=f"Sensor {_j + 1} · {_y:+.2f}")
-    _ax.set(xlabel="Distance from left support (m)", ylabel="Normalized mode shape",
-            title=f"Mode {mode.value} · {modes.frequencies_hz[_i]:.2f} Hz", ylim=(-1.2, 1.2))
-    _ax.legend()
-    _freqs = " | ".join(f"{f:.2f}" for f in modes.frequencies_hz)
-    _mode_table = mo.md("| Mode | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |\n"
-                        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
-                        f"| Frequency (Hz) | {_freqs} |")
-    mo.vstack([_fig, _mode_table, mo.md("🟦 **Predict.** At which two interior positions would mode 3 vanish? Where would mode 2 vanish?"),
-               mo.accordion({"Check your prediction": mo.md("Mode 3 has interior nodes at **4 m and 8 m**. Mode 2 has one at **6 m**. At a node, that mode contributes zero vertical acceleration.")})])
     return (sensor_positions,)
+
+
+@app.cell(hide_code=True)
+def _(mode, modes, sensor_positions, span_grid):
+    _i = mode.value - 1
+    _normalized = modes.mode_shapes / np.max(np.abs(modes.mode_shapes), axis=1, keepdims=True)
+    _visibility = np.array([np.interp(sensor_positions, span_grid, row) for row in _normalized])
+    _best = np.max(np.abs(_visibility), axis=1)
+    _covered = _best >= 0.60
+    _player = bridge_player({
+        "mode": mode.value, "frequency": round(modes.frequencies_hz[_i], 2),
+        "shape": _normalized[_i].tolist(), "sensors": sensor_positions,
+        "peaks": _visibility[_i].tolist(),
+    })
+    _tiles = []
+    for _n, (_hz, _ratio, _ok) in enumerate(zip(modes.frequencies_hz, _best, _covered)):
+        _color = "#087f75" if _ok else "#bd572c"
+        _border = "2px solid currentColor" if _n == _i else "2px solid transparent"
+        _tiles.append(f"""
+            <div style="padding:6px;border:{_border};border-radius:8px;text-align:center">
+                <strong>Mode {_n+1}</strong><br>{_hz:.2f} Hz
+                <div style="background:#87939a38;border-radius:4px;overflow:hidden;margin:5px 0">
+                    <div style="height:5px;width:{100*_ratio:.2f}%;background:{_color}"></div>
+                </div>
+                {'✓' if _ok else '↓'} {_ratio:.0%}
+            </div>""")
+    _meter = mo.Html('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));'
+                     'font-size:13px;font-variant-numeric:tabular-nums">' + "".join(_tiles) + '</div>')
+    if _covered.all():
+        _feedback = "All eight covered! Try moving one sensor to midspan. Which modes become harder to see?"
+    elif 6 in sensor_positions:
+        _feedback = "Midspan misses every even mode. Try moving that sensor first."
+    else:
+        _feedback = f"Try mode {np.argmin(_best) + 1}. Move one sensor away from a node."
+    mo.vstack([_player,
+               mo.md(f"**{_covered.sum()} of 8 modes covered.** Place the sensors so at least one sees "
+                     f"60% of the peak amplitude of each mode. {_feedback}"),
+               _meter,
+               mo.accordion({"Why does a sensor miss a mode?": mo.md(
+                   "At a **node**, the deck stays still for that mode. Try mode 3 at **4 m and 8 m** "
+                   "or mode 2 at **6 m**. The bars show the larger absolute mode shape at your two sensors, "
+                   "relative to the peak along the span. The 60% target is a placement exercise.")})])
+    return
 
 
 @app.cell(hide_code=True)
@@ -177,7 +207,7 @@ def _():
     return rate_choice, wind_x
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(beam, rate_choice, sensor_positions, wind_x):
     wind_rate = rate_choice.value
     wind_load = dr.loads.WhiteNoise(position=wind_x.value, rms=200)
@@ -193,7 +223,7 @@ def _():
     return (reveal_filter,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(beam, modes, reveal_filter, sensor_positions, wind_load, wind_rate):
     mo.stop(not reveal_filter.value)
     _freq = modes.frequencies_hz
@@ -210,7 +240,7 @@ def _(beam, modes, reveal_filter, sensor_positions, wind_load, wind_rate):
     return
 
 
-@app.function
+@app.function(hide_code=True)
 def crossing_load(kind, mass, speed, step_hz, wind_rms, wind_position=3.0):
     if kind == "Cyclist":
         weight = mass * 9.81
@@ -234,14 +264,38 @@ def _():
     return ambient, cadence, loss, mass, speed
 
 
-@app.cell
-def _(ambient, cadence, loss, mass, speed):
+@app.cell(hide_code=True)
+def _(ambient, cadence, loss, mass, span_grid, speed):
     _beam = make_beam(ambient.value, loss.value / 100, damping=0.012, n_modes=3)
+    crossings = {}
+    for _kind in ("Cyclist", "Runner", "Wind"):
+        _load = crossing_load(_kind, mass.value, speed.value, cadence.value, 10)
+        crossings[_kind] = run_case(_beam, _load, (3, 6), 128)
+    _shapes = _beam.modal_analysis(span_grid).mode_shapes
+    _cases = {}
+    for _kind, _sample in crossings.items():
+        # Send the three modal coordinates instead of a full deck mesh per frame.
+        _cases[_kind] = {
+            "motion": _sample.displacement.tolist(),
+            "peak": float(np.max(np.abs(_shapes.T @ _sample.displacement))),
+            "signals": _sample.signal.tolist(),
+            "forces": [{"x": p.positions.tolist(), "y": np.where(p.active, p.values, 0).tolist()}
+                       for p in _sample.point_forces],
+        }
+    mo.vstack([
+        bridge_player({"cases": _cases, "shapes": _shapes.tolist(), "rate": 128,
+                       "sensors": [3, 6], "damage": loss.value}),
+        mo.md("Arrows mark the applied forces. Deck motion is magnified separately for each load. "
+              "Click either trace after the last footfall or wheel to inspect the free vibration."),
+    ])
+    return (crossings,)
+
+
+@app.cell(hide_code=True)
+def _(cadence, crossings):
     _fig = Figure(figsize=(11, 6), layout="constrained")
     _axes = _fig.subplots(3, 3, sharex="row")
-    for _col, _kind in enumerate(("Cyclist", "Runner", "Wind")):
-        _load = crossing_load(_kind, mass.value, speed.value, cadence.value, 10)
-        _sample = run_case(_beam, _load, (3, 6), 128)
+    for _col, (_kind, _sample) in enumerate(crossings.items()):
         _force = _sample.load_values
         _signals = _sample.signal
         _peak = np.max(np.abs(_force))
@@ -266,7 +320,7 @@ def _(ambient, cadence, loss, mass, speed):
     return
 
 
-@app.function
+@app.function(hide_code=True)
 def generate_campaign(count, damage_percent):
     """Build the chronological campaign independently of the single-event controls."""
     recording = np.arange(1, count + 1)
@@ -319,7 +373,7 @@ def _():
     return (campaign_form,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(campaign_form):
     mo.stop(campaign_form.value is None, mo.md("Choose a campaign and press **Run monitoring campaign** to open the detector exercises."))
     settings = campaign_form.value
@@ -343,18 +397,21 @@ def _(campaign_form):
 
 
 @app.cell(hide_code=True)
-def _():
+def _(rec):
     freq_noise = mo.ui.slider(0, 4, step=0.25, value=1.5, label="Frequency estimate noise (%)", show_value=True, debounce=True)
     show_temperature = mo.ui.checkbox(value=True, label="Overlay temperature")
     reveal_damage = mo.ui.checkbox(label="Reveal damage onset")
+    onset_guess = mo.ui.slider(1, len(rec), value=len(rec) // 2, debounce=True, include_input=True,
+                               label="First damaged recording", full_width=True)
     mo.vstack([mo.md("## Can you spot the onset of damage?\n\n"
                      "These estimates use the simulator’s natural frequencies plus random error. "
-                     "In monitoring, you would first have to identify each peak in the measured response."),
-               mo.hstack([freq_noise, show_temperature, reveal_damage], wrap=True)])
-    return freq_noise, reveal_damage, show_temperature
+                     "Move the purple line to your best guess, then reveal the onset. "
+                     "What distinguishes the change from earlier temperature cycles?"),
+               mo.hstack([freq_noise, show_temperature, reveal_damage], wrap=True), onset_guess])
+    return freq_noise, onset_guess, reveal_damage, show_temperature
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(data, freq_noise, rec):
     _exact = data[["f1_hz", "f2_hz", "f3_hz"]].to_numpy(dtype=float)
     _rng = np.random.default_rng(42)
@@ -362,8 +419,8 @@ def _(data, freq_noise, rec):
     return (estimated,)
 
 
-@app.cell
-def _(data, estimated, onset, rec, reveal_damage, show_temperature):
+@app.cell(hide_code=True)
+def _(data, estimated, onset, onset_guess, rec, reveal_damage, show_temperature):
     _fig = Figure(figsize=(10, 4.8), layout="constrained")
     _axes = _fig.subplots(3, 1, sharex=True)
     for _i, _ax in enumerate(_axes):
@@ -373,15 +430,25 @@ def _(data, estimated, onset, rec, reveal_damage, show_temperature):
             _temp = _ax.twinx()
             _temp.plot(rec, data["temperature_c"], color="#b35522", alpha=0.4, lw=0.65)
             _temp.set_ylabel("Temp. (°C)", color="#b35522")
+        _ax.axvline(onset_guess.value, color="#7441aa", lw=1.5)
         if reveal_damage.value:
-            _ax.axvline(onset, ls="--", color="0.3")
+            _ax.axvline(onset, ls="--", color="#182e40", lw=1.5)
     _axes[-1].set_xlabel("Recording number")
-    mo.vstack([_fig, mo.md("🟨 **Discuss.** Choose a recording where you first suspect damage. "
-                           "What distinguishes it from earlier temperature cycles? Then reveal the onset.")])
+    _i = onset_guess.value - 1
+    _details = f"**#{_i + 1}** · {data.temperature_c.iloc[_i]:.1f} °C · " + " / ".join(
+        f"{v:.2f} Hz" for v in estimated[_i]
+    )
+    if reveal_damage.value:
+        _delta = onset_guess.value - onset
+        _timing = "exactly right" if _delta == 0 else (
+            f"{abs(_delta)} recording{'s' if abs(_delta) != 1 else ''} {'early' if _delta < 0 else 'late'}"
+        )
+        _details += f"\n\nDamage began at **#{onset}** (dashed line). Your guess was **{_timing}**."
+    mo.vstack([_fig, mo.md(_details)])
     return
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(data, estimated, fit, onset, rec):
     _fig = Figure(figsize=(10, 3.6), layout="constrained")
     _at, _af = _fig.subplots(1, 2)
@@ -412,16 +479,12 @@ def _():
     return components, quantile, weight
 
 
-@app.function
+@app.function(hide_code=True)
 def detector_view(scores, name, fit, calibrate, healthy_test, damaged_test, percentile, weight):
     rec = np.arange(1, len(scores) + 1)
     monitor = healthy_test | damaged_test
     onset = rec[damaged_test][0]
-    smooth = np.empty_like(scores)
-    previous = scores[fit].mean()
-    for i, current in enumerate(scores):
-        previous = weight * current + (1 - weight) * previous
-        smooth[i] = previous
+    smooth = ewma_scores(scores, fit, weight)
     fig = Figure(figsize=(10, 4.6), layout="constrained")
     axes = fig.subplots(2, 1, sharex=True)
     rows = []
@@ -446,7 +509,7 @@ def detector_view(scores, name, fit, calibrate, healthy_test, damaged_test, perc
     return mo.vstack([fig, mo.ui.table(pd.DataFrame(rows), selection=None)])
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(calibrate, components, damaged_test, estimated, fit, healthy_test, quantile, weight):
     _z = StandardScaler().fit(estimated[fit]).transform(estimated)
     _pca = PCA(n_components=components.value).fit(_z[fit])
@@ -456,14 +519,65 @@ def _(calibrate, components, damaged_test, estimated, fit, healthy_test, quantil
     return (q_scores,)
 
 
-@app.function
+@app.function(hide_code=True)
+def ewma_scores(scores, fit, weight):
+    smooth = np.empty_like(scores)
+    previous = scores[fit].mean()
+    for i, current in enumerate(scores):
+        previous = weight * current + (1 - weight) * previous
+        smooth[i] = previous
+    return smooth
+
+
+@app.cell(hide_code=True)
+def _(healthy_test):
+    _n = int(healthy_test.sum())
+    alarm_budget = mo.ui.slider(0, _n // 5, value=_n // 50, show_value=True,
+                                label=f"Allowed false flags per {_n} healthy recordings")
+    alarm_score = mo.ui.radio(["Raw", "Smoothed"], value="Raw", inline=True, label="PCA score")
+    mo.vstack([
+        mo.md("### Set an alarm budget\n\nHow many false flags can you investigate? "
+              "Switch scores and see how many damaged recordings you catch within that budget."),
+        mo.hstack([alarm_budget, alarm_score], wrap=True),
+    ])
+    return alarm_budget, alarm_score
+
+
+@app.cell(hide_code=True)
+def _(alarm_budget, alarm_score, calibrate, damaged_test, fit, healthy_test, q_scores, quantile, weight):
+    _scores = q_scores if alarm_score.value == "Raw" else ewma_scores(q_scores, fit, weight.value)
+    _flags = _scores > np.percentile(_scores[calibrate], quantile.value)
+    _excess = int(_flags[healthy_test].sum()) - alarm_budget.value
+    _status = "Within budget" if _excess <= 0 else f"Over budget by {_excess}"
+
+    def _strip(mask, label, color):
+        _tiles = "".join(
+            f'<span title="Recording {i + 1} · {"flagged" if _flags[i] else "clear"}" '
+            f'style="background:{color if _flags[i] else "#88949f33"};border-radius:2px"></span>'
+            for i in np.flatnonzero(mask)
+        )
+        return mo.Html(
+            f'<div>{label} &nbsp; <b>{_flags[mask].sum()} / {mask.sum()}</b></div>'
+            '<div style="display:grid;grid-template-columns:repeat(50,minmax(0,1fr));'
+            f'grid-auto-rows:10px;gap:2px;margin-top:5px">{_tiles}</div>'
+        )
+
+    mo.vstack([
+        mo.md(f"**{_status}** · Each tile is one test recording in time order. Colored tiles triggered alarms."),
+        _strip(healthy_test, "Healthy recordings flagged", "#bd572c"),
+        _strip(damaged_test, "Damaged recordings detected", "#087f75"),
+    ])
+    return
+
+
+@app.function(hide_code=True)
 def welch_spectra(signals):
     frequency, power = welch(signals, fs=128, nperseg=512, noverlap=256, scaling="spectrum", axis=-1)
     keep = (frequency >= 1) & (frequency <= 40)
     return frequency[keep], np.log10(np.maximum(np.sqrt(power[..., keep]), 1e-8)).astype(np.float32)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(signals):
     frequency, log_spectra = welch_spectra(signals)
     return frequency, log_spectra
@@ -481,7 +595,7 @@ def _():
     return (spectral_rank,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(fit, log_spectra, spectral_rank):
     _flat = log_spectra.reshape(len(log_spectra), -1)
     _pca = PCA(n_components=spectral_rank.value, svd_solver="full").fit(_flat[fit])
@@ -492,7 +606,7 @@ def _(fit, log_spectra, spectral_rank):
     return (welch_scores,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(calibrate, damaged_test, fit, healthy_test, quantile, weight, welch_scores):
     mo.vstack([detector_view(welch_scores, "Welch PCA · relative RMS error", fit, calibrate,
                             healthy_test, damaged_test, quantile.value, weight.value),
@@ -527,7 +641,7 @@ def _():
     return (training_form,)
 
 
-@app.function
+@app.function(hide_code=True)
 def train_browser_autoencoder(log_spectra, fit, validate, config):
     from sklearn.neural_network import MLPRegressor
 
@@ -563,7 +677,7 @@ def train_browser_autoencoder(log_spectra, fit, validate, config):
     )
 
 
-@app.function
+@app.function(hide_code=True)
 def train_autoencoder(log_spectra, fit, validate, config):
     if in_browser:
         return train_browser_autoencoder(log_spectra, fit, validate, config)
@@ -624,7 +738,7 @@ def train_autoencoder(log_spectra, fit, validate, config):
     )
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(fit, log_spectra, training_form, validate):
     mo.stop(training_form.value is None, mo.md("Press **Train autoencoder** to inspect reconstructions and discover loads."))
     with mo.status.spinner("Training the CPU autoencoder"):
@@ -647,7 +761,7 @@ def _(fit, log_spectra, training_form, validate):
     return ae_scores, embeddings, reconstructed
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _():
     ae_percentile = mo.ui.slider(90, 99.9, step=0.1, value=95, label="Autoencoder calibration percentile", show_value=True, debounce=True)
     mo.vstack([mo.md("### Autoencoder control chart\n\nThe session uses a 95th-percentile limit for this detector. "
@@ -656,7 +770,7 @@ def _():
     return (ae_percentile,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(ae_percentile, ae_scores, calibrate, damaged_test, fit, healthy_test, weight):
     detector_view(ae_scores, "Welch autoencoder · relative RMS reconstruction error", fit, calibrate,
                   healthy_test, damaged_test, ae_percentile.value, weight.value)
@@ -674,7 +788,7 @@ def _():
     return inspect_condition, inspect_load
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(ae_scores, damaged_test, data, healthy_test, inspect_condition, inspect_load, rec):
     _code = ("Cyclist", "Runner", "Wind").index(inspect_load.value)
     _period = healthy_test if inspect_condition.value == "Healthy" else damaged_test
@@ -685,7 +799,7 @@ def _(ae_scores, damaged_test, data, healthy_test, inspect_condition, inspect_lo
     return (inspect_id,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(ae_scores, frequency, inspect_id, log_spectra, reconstructed):
     _i = inspect_id.value - 1
     _fig = Figure(figsize=(10, 3.2), layout="constrained")
@@ -700,7 +814,7 @@ def _(ae_scores, frequency, inspect_id, log_spectra, reconstructed):
     return
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(ae_percentile, ae_scores, calibrate, damaged_test, data, healthy_test):
     _fig = Figure(figsize=(10, 3.2), layout="constrained")
     _limit = np.percentile(ae_scores[calibrate], ae_percentile.value)
@@ -733,7 +847,7 @@ def _():
     return (neighbors,)
 
 
-@app.function
+@app.function(hide_code=True)
 async def project_embeddings(values, n_neighbors):
     if in_browser:
         from js import Object
@@ -757,7 +871,7 @@ async def project_embeddings(values, n_neighbors):
                 random_state=42, n_jobs=1).fit_transform(values)
 
 
-@app.cell
+@app.cell(hide_code=True)
 async def _(embeddings, healthy_test, neighbors, rec):
     import plotly.graph_objects as go
     from sklearn.cluster import KMeans
@@ -788,7 +902,7 @@ async def _(embeddings, healthy_test, neighbors, rec):
     return cluster_ids, map_picker, representatives, test_ids, xy
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(map_picker, cluster_ids, healthy_test, representatives, signals, test_ids):
     _member = map_picker.indices[0] if map_picker.indices else representatives[0]
     _center = representatives[cluster_ids[_member]]
@@ -804,7 +918,7 @@ def _(map_picker, cluster_ids, healthy_test, representatives, signals, test_ids)
     return
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(healthy_test, representatives, signals, test_ids):
     _fig = Figure(figsize=(10, 5), layout="constrained")
     _test = signals[healthy_test]
@@ -813,13 +927,46 @@ def _(healthy_test, representatives, signals, test_ids):
         _ax.set_ylabel("Accel. (m/s²)")
         _ax.set_title(f"Cluster {_c + 1} · #{test_ids[_row]}", fontsize=10)
     _fig.axes[-1].set_xlabel("Time (s)")
-    naming = mo.ui.dictionary({str(i): mo.ui.dropdown(["Unassigned", "Cyclist", "Runner", "Wind"],
-                               value="Unassigned", label=f"Cluster {i + 1}") for i in range(3)})
-    mo.vstack([_fig, mo.md("Which trace shows repeated footfalls? Which stays irregular for all eight seconds? Assign your hypotheses below."), naming])
-    return (naming,)
+    load_names = ("Cyclist", "Runner", "Wind")
+    naming = mo.ui.dictionary({
+        str(i): mo.ui.dropdown(["Unassigned", *load_names], value="Unassigned", label=f"Cluster {i + 1}")
+        for i in range(3)
+    })
+    mo.vstack([_fig, mo.md("Which trace shows repeated footfalls? Which stays irregular for all eight seconds? "
+                           "Name all three clusters, then check your guesses. You can use a name more than once."), naming])
+    return load_names, naming
 
 
-@app.cell
+@app.cell(hide_code=True)
+def _(naming):
+    reveal_labels = mo.ui.checkbox(label="Reveal simulator labels", disabled="Unassigned" in naming.value.values())
+    reveal_labels
+    return (reveal_labels,)
+
+
+@app.cell(hide_code=True)
+def _(cluster_ids, data, healthy_test, load_names, naming, reveal_labels):
+    mo.stop(not reveal_labels.value or "Unassigned" in naming.value.values())
+    _actual = data.loc[healthy_test, "load_type"].to_numpy(dtype=int)
+    _counts = np.zeros((3, len(load_names)), dtype=int)
+    np.add.at(_counts, (cluster_ids, _actual), 1)
+    _guesses = [naming.value[str(i)] for i in range(3)]
+    _matches = _counts[np.arange(3), [load_names.index(name) for name in _guesses]]
+    _correct = _matches.sum()
+    _best = _counts.max(axis=1).sum()
+    _rows = ["| Cluster | Your guess | Cyclist | Runner | Wind | Matched |",
+             "| --- | --- | ---: | ---: | ---: | ---: |"]
+    for _i, (_guess, _row, _hits) in enumerate(zip(_guesses, _counts, _matches)):
+        _rows.append(f"| {_i + 1} | {_guess} | {_row[0]} | {_row[1]} | {_row[2]} | {_hits}/{_row.sum()} |")
+    _tip = ("Your choices give the highest possible score for these clusters." if _correct == _best else
+            f"Choosing the most frequent load in each row would match **{_best}** recordings.")
+    mo.vstack([mo.md(f"**{_correct} of {len(_actual)} healthy test recordings matched ({_correct / len(_actual):.1%}).** "
+                     f"{_tip} Each row counts the simulated loads in one cluster."),
+               mo.md("\n".join(_rows))])
+    return
+
+
+@app.cell(hide_code=True)
 def _(cluster_ids, data, healthy_test, naming, xy):
     _fig = Figure(figsize=(10, 3.8), layout="constrained")
     _rows = data.loc[healthy_test]
@@ -839,6 +986,246 @@ def _(cluster_ids, data, healthy_test, naming, xy):
     _fig.axes[0].legend(fontsize=8)
     mo.vstack([mo.md("### Compare your labels with the simulated crossing conditions\n\nColor shows speed and mass on separate copies of the same map. Gray points have no moving load."), _fig])
     return
+
+
+@app.function(hide_code=True)
+def bridge_player(payload):
+    """Animate only in the browser so scrubbing never triggers a simulation."""
+    import json
+
+    html = """
+    <!doctype html>
+    <html lang="en"><meta charset="utf-8">
+    <style>
+      * { box-sizing:border-box }
+      body { margin:0; color:#e4f2f6; background:#0e2638; border-radius:14px;
+             font:14px/1.35 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+      header,footer,.readings { display:flex; align-items:center; gap:10px; padding:12px 16px }
+      header,.readings { justify-content:space-between; flex-wrap:wrap }
+      header { border-bottom:1px solid #28465a }
+      footer { background:#173347; border-radius:0 0 14px 14px }
+      button,select { font:inherit; font-weight:600; color:inherit; background:#24465b;
+                      border:1px solid #497184; border-radius:7px; padding:6px 10px; cursor:pointer }
+      button:hover,select:hover { border-color:#83e5d4 }
+      #play { color:#102d38; background:#80e7d0; width:76px; border:none }
+      input { accent-color:#80e7d0; cursor:pointer }
+      input[type=range] { flex:1; min-width:35px }
+      canvas { display:block; width:100% }
+      .readings { font-size:13px; padding-top:4px }
+      #s1 { color:#7dd5ff }
+      #s2 { color:#ffc489 }
+      #measure { color:#ffdf89 }
+      output { white-space:nowrap; min-width:56px; text-align:right }
+      @media (max-width:480px) {
+        header,footer,.readings { padding:9px; gap:6px; font-size:12px }
+        #play { width:56px }
+        button,select { padding:6px }
+      }
+    </style>
+    <header>
+      <strong id="title"></strong>
+      <label id="nodesLabel"><input id="nodes" type="checkbox"> Show interior nodes</label>
+      <select aria-label="Replay load" id="load" hidden></select>
+    </header>
+    <canvas id="deck" role="img"></canvas>
+    <div class="readings"><span id="s1"></span><span id="s2"></span><span id="measure"></span></div>
+    <footer>
+      <button id="play">Play</button>
+      <input id="timeline" type="range" min="0" step="1">
+      <output id="time"></output>
+      <select aria-label="Replay speed" id="speed" hidden>
+        <option value="0.125">⅛×</option><option value="0.25">¼×</option>
+        <option value="0.5" selected>½×</option><option value="1">1×</option>
+      </select>
+    </footer>
+    <script>
+    const data = __BRIDGE_DATA__;
+    const el = id => document.getElementById(id);
+    const canvas = el("deck"), ctx = canvas.getContext("2d");
+    const slider = el("timeline"), load = el("load"), speed = el("speed");
+    const replay = Boolean(data.cases);
+    const colors = ["#7dd5ff", "#ffc489"];
+    const height = replay ? 309 : 204;
+    const center = 98;
+    let width, record, tracePeak, frame, lastTick, animation;
+    let playing = false;
+    const x = metres => 26 + (width - 52) * metres / 12;
+    const line = (points, color, size = 1) => {
+        ctx.beginPath();
+        for (const [px, py] of points) ctx.lineTo(px, py);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = size;
+        ctx.stroke();
+    };
+    function dot(px, py, radius, color) {
+        ctx.beginPath();
+        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+    }
+    function text(label, px, py, color = "#bed2dd") {
+        ctx.fillStyle = color;
+        ctx.fillText(label, px, py);
+    }
+    function traces(index) {
+        const cursor = 26 + (width - 52) * index / slider.max;
+        line([[0, 192], [width, 192]], "#28465a");
+        record.signals.forEach((samples, i) => {
+            const baseline = 219 + 40 * i;
+            const y = value => baseline - 18 * value / tracePeak;
+            line([[26, baseline], [width - 26, baseline]], "#36546a");
+            line(samples.map((v, j) => [26 + (width - 52) * j / slider.max, y(v)]), colors[i]);
+            dot(cursor, y(samples[index]), 3, colors[i]);
+        });
+        line([[cursor, 198], [cursor, 280]], "#ffffffbb");
+        for (let second = 0; second <= 8; second += 2) {
+            text(second + " s", 26 + (width - 52) * second / 8, 297);
+        }
+    }
+    function draw() {
+        const index = Math.round(frame);
+        slider.value = index;
+        ctx.clearRect(0, 0, width, height);
+        ctx.font = "12px system-ui";
+        ctx.textAlign = "center";
+        for (let m = 0; m <= 12; m++) {
+            line([[x(m), 12], [x(m), 162]], "#203e52");
+            if (m % 2 === 0) text(m + " m", x(m), 180);
+        }
+        line([[x(0), center], [x(12), center]], "#56778a");
+        for (const end of [x(0), x(12)]) {
+            line([[end - 11, 117], [end, center], [end + 11, 117], [end - 11, 117]], "#a3c4d2", 2);
+            line([[end - 15, 121], [end + 15, 121]], "#a3c4d2", 2);
+        }
+        const phase = Math.cos(index * Math.PI / 180);
+        const points = replay ? data.shapes[0] : data.shape;
+        // Reconstruct physical displacement from the retained modes at this instant.
+        const y = j => replay
+            ? center + 40 * data.shapes.reduce((sum, shape, k) =>
+                sum + shape[j] * record.motion[k][index], 0) / record.peak
+            : center - 56 * points[j] * phase;
+        const deck = points.map((_, j) => [x(12 * j / (points.length - 1)), y(j)]);
+        if (!replay) {
+            ctx.setLineDash([4, 4]);
+            for (const sign of [-1, 1]) {
+                line(points.map((v, j) => [deck[j][0], center + sign * 56 * v]), "#638fa0");
+            }
+            ctx.setLineDash([]);
+        }
+        line(deck, "#206c70", 9);
+        line(deck, "#82e8ce", 4);
+        if (data.damage) {
+            line(deck.filter(([px]) => px >= x(4) && px <= x(6)), "#ff876b", 5);
+            text(data.damage + "% loss", x(5), 156, "#ffaf98");
+        }
+        if (el("nodes").checked) {
+            for (let n = 1; n < data.mode; n++) {
+                const px = x(12 * n / data.mode);
+                line([[px, 30], [px, 158]], "#ffdf89");
+                text((12 * n / data.mode).toFixed(2) + " m", px, 23, "#ffdf89");
+            }
+        }
+        data.sensors.forEach((pos, i) => {
+            const py = y(Math.round(pos * (points.length - 1) / 12));
+            const samePosition = data.sensors[0] === data.sensors[1];
+            const px = x(pos) + (samePosition ? (i === 0 ? -10 : 10) : 0);
+            dot(px, py, 11, "#0e2638");
+            dot(px, py, 9, colors[i]);
+            text(String(i + 1), px, py + 4, "#0e2638");
+            const value = replay ? record.signals[i][index].toFixed(3) + " m/s²"
+                                 : Math.round(100 * Math.abs(data.peaks[i])) + "% of peak";
+            const label = "S" + (i + 1) + " · " + pos + " m · " + value;
+            const reading = el("s" + (i + 1));
+            if (reading.textContent !== label) reading.textContent = label;
+        });
+        if (replay) {
+            let force = 0;
+            for (const point of record.forces) {
+                const pos = point.x[index], value = point.y[index];
+                if (pos < 0 || pos > 12 || !value) continue;
+                force += value;
+                const px = x(pos), direction = Math.sign(value);
+                const tip = y(Math.round(pos * (points.length - 1) / 12)) - 13 * direction;
+                line([[px, tip - 35 * direction], [px, tip]], "#ffdf89", 3);
+                line([[px-6, tip-9*direction], [px, tip], [px+6, tip-9*direction]], "#ffdf89", 3);
+            }
+            el("measure").textContent = "Load " + Math.round(force) + " N";
+            el("time").value = (index / data.rate).toFixed(3) + " s";
+            traces(index);
+        } else {
+            el("time").value = index + "°";
+        }
+    }
+    function tick(now) {
+        const elapsed = Math.min(now - lastTick, 100) / 1000;
+        lastTick = now;
+        frame += elapsed * (replay ? data.rate * Number(speed.value) : 120);
+        if (frame > slider.max) frame = 0;
+        draw();
+        animation = requestAnimationFrame(tick);
+    }
+    function play(active) {
+        if (active === playing) return;
+        playing = active;
+        el("play").textContent = playing ? "Pause" : "Play";
+        if (playing) {
+            lastTick = performance.now();
+            animation = requestAnimationFrame(tick);
+        } else {
+            cancelAnimationFrame(animation);
+        }
+    }
+    function chooseLoad() {
+        record = data.cases[load.value];
+        tracePeak = Math.max(...record.signals.flat().map(Math.abs));
+        slider.max = record.signals[0].length - 1;
+    }
+    el("play").onclick = () => play(!playing);
+    slider.oninput = () => { play(false); frame = Number(slider.value); draw(); };
+    slider.setAttribute("aria-label", replay ? "Recording sample" : "Mode phase in degrees");
+    el("nodes").onchange = draw;
+    el("nodesLabel").hidden = replay;
+    load.hidden = speed.hidden = !replay;
+    if (replay) {
+        el("title").textContent = "Crossing replay · " + data.rate + " Hz";
+        canvas.setAttribute("aria-label", "Magnified deck motion, point forces and acceleration at both sensors");
+        canvas.onpointermove = event => {
+            canvas.style.cursor = event.offsetY > 192 ? "crosshair" : "default";
+        };
+        canvas.onclick = event => {
+            if (event.offsetY <= 192) return;
+            play(false);
+            const fraction = (event.offsetX - 26) / (width - 52);
+            frame = Math.max(0, Math.min(Number(slider.max), Math.round(fraction * slider.max)));
+            draw();
+        };
+        for (const name of Object.keys(data.cases)) load.add(new Option(name));
+        load.onchange = () => { chooseLoad(); draw(); };
+        frame = data.rate;
+    } else {
+        el("title").textContent = "Mode " + data.mode + " · " + data.frequency.toFixed(2) + " Hz";
+        canvas.setAttribute("aria-label", "Normalized bending shape with both sensor positions");
+        el("measure").textContent = "Slow motion · 3 s/cycle";
+        slider.max = 360;
+        frame = 0;
+    }
+    function resize() {
+        width = canvas.clientWidth;
+        const scale = window.devicePixelRatio || 1;
+        canvas.width = width * scale;
+        canvas.height = height * scale;
+        canvas.style.height = height + "px";
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+        draw();
+    }
+    if (replay) chooseLoad();
+    resize();
+    window.addEventListener("resize", resize);
+    play(!replay && !matchMedia("(prefers-reduced-motion: reduce)").matches);
+    </script></html>
+    """
+    return mo.iframe(html.replace("__BRIDGE_DATA__", json.dumps(payload, allow_nan=False)),
+                     height="475px" if "cases" in payload else "355px")
 
 
 @app.function(hide_code=True)
