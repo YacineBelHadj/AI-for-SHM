@@ -2,6 +2,7 @@
   "name": "AI for SHM",
   "image": "ghcr.io/bare-devcontainer/uv:trixie",
   "remoteUser": "dev",
+  "waitFor": "postCreateCommand",
   "postCreateCommand": "uv run --locked --python 3.13 python -m ipykernel install --user --name ai-for-shm --display-name 'AI for SHM (.venv)'",
   "mounts": [
     "source=${devcontainerId}-uv-cache,target=/home/dev/.cache/uv,type=volume"
