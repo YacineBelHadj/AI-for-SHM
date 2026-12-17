@@ -427,7 +427,6 @@ def _():
     training_form = mo.ui.dictionary({
         "latent": mo.ui.slider(4, 64, step=4, value=48, label="Latent dimension", show_value=True),
         "lr": mo.ui.dropdown({"0.0003": 3e-4, "0.001": 1e-3, "0.003": 3e-3}, value="0.001", label="Learning rate"),
-        "loss": mo.ui.dropdown(["Peak-weighted MSE", "MSE"], value="Peak-weighted MSE", label="Training loss"),
         "deeper": mo.ui.checkbox(label="Add a hidden layer to the encoder and decoder"),
         "epochs": mo.ui.dropdown({"Baseline · 40 epochs": 40, "Short · 8 epochs": 8},
                                  value="Baseline · 40 epochs", label="Training schedule"),
@@ -436,11 +435,12 @@ def _():
     ## Learn a healthy vibration spectrum
 
     Each sensor contributes 157 Welch bins from 1 to 40 Hz. The encoder compresses both
-    spectra into one latent vector. Train the encoder and decoder together on healthy recordings.
+    spectra into one latent vector. Train the encoder and decoder together on healthy recordings
+    by minimizing the mean squared error (MSE) across all sensor and frequency bins in log amplitude.
     The checkpoint with the lowest healthy validation loss supplies the reconstructions and embeddings.
 
     🟩 **Change one setting.** Predict what happens to validation error when you halve the latent
-    dimension. Train, record the result, then try a different learning rate or loss.
+    dimension. Train, record the result, then restore the baseline and try a different learning rate.
     """), training_form])
     return (training_form,)
 
@@ -457,7 +457,6 @@ def train_autoencoder(log_spectra, fit, validate, config):
     x = torch.from_numpy(log_spectra)
     train = x[torch.from_numpy(fit)]
     valid = x[torch.from_numpy(validate)]
-    center = train.mean(0)
     shape = tuple(x.shape[1:])
     width = int(np.prod(shape))
     latent = config["latent"]
@@ -469,15 +468,7 @@ def train_autoencoder(log_spectra, fit, validate, config):
                             *hidden_layers(), nn.Linear(192, latent))
     decoder = nn.Sequential(nn.Linear(latent, 192), nn.GELU(), *hidden_layers(),
                             nn.Linear(192, width), nn.Unflatten(1, shape))
-    model = nn.ModuleList([encoder, decoder])
-
-    def loss(batch):
-        residual = decoder(encoder(batch - center)) + center - batch
-        if config["loss"] == "MSE":
-            return residual.square().mean()
-        background = F.avg_pool1d(F.pad(batch, (4, 4), mode="replicate"), 9, stride=1)
-        weights = 1 + 3 * (batch - background).clamp(0, 1)
-        return (weights * residual.square()).mean()
+    model = nn.Sequential(encoder, decoder)
 
     history = []
     opt = torch.optim.AdamW(model.parameters(), lr=config["lr"])
@@ -487,13 +478,14 @@ def train_autoencoder(log_spectra, fit, validate, config):
         total = 0.0
         for ids in torch.randperm(len(train)).split(64):
             opt.zero_grad()
-            objective = loss(train[ids])
+            batch = train[ids]
+            objective = F.mse_loss(model(batch), batch)
             objective.backward()
             opt.step()
             total += objective.item() * len(ids)
         model.eval()
         with torch.no_grad():
-            val = loss(valid).item()
+            val = F.mse_loss(model(valid), valid).item()
         history.append((epoch, total / len(train), val))
         if val < best_loss:
             best_loss = val
@@ -501,8 +493,8 @@ def train_autoencoder(log_spectra, fit, validate, config):
     model.load_state_dict(checkpoint)
 
     with torch.inference_mode():
-        embeddings = encoder(x - center)
-        reconstructed = 10 ** (decoder(embeddings) + center)
+        embeddings = encoder(x)
+        reconstructed = 10 ** decoder(embeddings)
         measured = 10 ** x
         score = (measured - reconstructed).square().mean((1, 2)).sqrt() / measured.square().mean((1, 2)).sqrt().clamp_min(1e-12)
     return embeddings.numpy(), reconstructed.numpy(), score.numpy(), pd.DataFrame(
@@ -519,7 +511,7 @@ def _(fit, log_spectra, training_form, validate):
     _ax = _fig.subplots()
     _curves = history.set_index("Epoch")
     _curves.plot(ax=_ax)
-    _ax.set(title="Autoencoder training", ylabel="Loss")
+    _ax.set(title="Autoencoder training", ylabel="MSE (log amplitude)")
     _ax.legend(loc="upper left")
     _zoom = _ax.inset_axes([0.60, 0.48, 0.36, 0.38])
     _tail = _curves.tail(min(10, len(_curves) // 2))
