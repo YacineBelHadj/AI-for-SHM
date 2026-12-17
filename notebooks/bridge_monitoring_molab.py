@@ -32,6 +32,14 @@ with app.setup:
     from sklearn.preprocessing import StandardScaler
 
     in_browser = sys.platform == "emscripten"
+    if in_browser:
+        from threading import RLock as _RLock
+        from tqdm.auto import tqdm as _tqdm
+
+        # DynaResp creates a progress bar even for a serial, silent campaign.
+        # Its default process lock and monitor thread are unavailable in Molab.
+        _tqdm.set_lock(_RLock())
+        _tqdm.monitor_interval = 0
 
 
 @app.cell(hide_code=True)
