@@ -3,7 +3,8 @@
 # dependencies = [
 #     "marimo>=0.26.1,<0.27", "dynaresp[optuna]==0.6.0", "matplotlib>=3.8",
 #     "numpy>=1.26", "pandas>=2.2", "scipy>=1.12", "scikit-learn>=1.5",
-#     "torch>=2.4", "umap-learn>=0.5.7", "plotly>=5.20",
+#     "torch>=2.4; sys_platform != 'emscripten'",
+#     "umap-learn>=0.5.7; sys_platform != 'emscripten'", "plotly>=5.20",
 # ]
 # [tool.uv.sources]
 # torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
@@ -19,6 +20,7 @@ __generated_with = "0.26.1"
 app = marimo.App(width="medium", app_title="How does a bridge reveal damage?")
 
 with app.setup:
+    import sys
     import marimo as mo
     import dynaresp as dr
     import numpy as np
@@ -28,6 +30,8 @@ with app.setup:
     from scipy.signal import resample_poly, welch
     from sklearn.decomposition import PCA
     from sklearn.preprocessing import StandardScaler
+
+    in_browser = sys.platform == "emscripten"
 
 
 @app.cell(hide_code=True)
@@ -290,7 +294,8 @@ def generate_campaign(count, damage_percent):
 @app.cell(hide_code=True)
 def _():
     campaign_form = mo.ui.dictionary({
-        "count": mo.ui.dropdown({"Full · 4,500": 4500, "Practice · 450": 450}, value="Full · 4,500", label="Recordings"),
+        "count": mo.ui.dropdown({"Full · 4,500": 4500, "Practice · 450": 450},
+                                value="Practice · 450" if in_browser else "Full · 4,500", label="Recordings"),
         "damage": mo.ui.slider(5, 40, step=5, value=30, label="Local stiffness loss (%)", show_value=True),
     }).form(submit_button_label="Run monitoring campaign")
     mo.vstack([mo.md("""
@@ -496,7 +501,7 @@ def _():
         "lr": mo.ui.dropdown({"0.0003": 3e-4, "0.001": 1e-3, "0.002": 2e-3}, value="0.002", label="Learning rate"),
         "deeper": mo.ui.checkbox(label="Add a hidden layer to the encoder and decoder"),
         "epochs": mo.ui.dropdown({"Session · 140 epochs": 140, "120 epochs": 120, "40 epochs": 40, "Quick · 8 epochs": 8},
-                                 value="Session · 140 epochs", label="Training schedule"),
+                                 value="Quick · 8 epochs" if in_browser else "Session · 140 epochs", label="Training schedule"),
     }).form(submit_button_label="Train autoencoder")
     mo.vstack([mo.md("""
     ## Reconstruct spectra with an autoencoder
@@ -509,12 +514,52 @@ def _():
     🟩 **Read the network.** Trace 314 inputs through 384 hidden units to 48 latent values.
     Predict which peaks will be harder to reconstruct with eight latent values. Change only that control,
     press **Train autoencoder** again, and compare the healthy validation error and the peaks.
-    """), training_form])
+    """), mo.md("Browser training uses a scikit-learn ReLU autoencoder." if in_browser
+                else "Native training uses a PyTorch GELU autoencoder."), training_form])
     return (training_form,)
 
 
 @app.function
+def train_browser_autoencoder(log_spectra, fit, validate, config):
+    from sklearn.neural_network import MLPRegressor
+
+    x = log_spectra.reshape(len(log_spectra), -1)
+    train, valid = x[fit], x[validate]
+    hidden = (config["hidden"],) * (2 if config["deeper"] else 1)
+    model = MLPRegressor(hidden_layer_sizes=(*hidden, config["latent"], *hidden),
+                         activation="relu", solver="adam", learning_rate_init=config["lr"],
+                         batch_size=min(64, len(train)), random_state=np.random.RandomState(42))
+    best_loss = np.inf
+    history = []
+    for epoch in range(1, config["epochs"] + 1):
+        model.partial_fit(train, train)
+        val = ((model.predict(valid) - valid) ** 2).mean()
+        history.append((epoch, ((model.predict(train) - train) ** 2).mean(), val))
+        if val < best_loss:
+            best_loss = val
+            weights = [w.copy() for w in model.coefs_]
+            biases = [b.copy() for b in model.intercepts_]
+
+    activation = x
+    for layer, (w, b) in enumerate(zip(weights, biases)):
+        activation = activation @ w + b
+        if layer < len(weights) - 1:
+            activation = np.maximum(activation, 0)
+        if layer == len(hidden):
+            embeddings = activation
+    reconstructed = 10 ** activation
+    measured = 10 ** x
+    scores = np.linalg.norm(reconstructed - measured, axis=1) / np.linalg.norm(measured, axis=1)
+    return embeddings, reconstructed.reshape(log_spectra.shape), scores, pd.DataFrame(
+        history, columns=["Epoch", "Training", "Validation"]
+    )
+
+
+@app.function
 def train_autoencoder(log_spectra, fit, validate, config):
+    if in_browser:
+        return train_browser_autoencoder(log_spectra, fit, validate, config)
+
     import copy
     import torch
     from torch import nn
@@ -680,15 +725,38 @@ def _():
     return (neighbors,)
 
 
+@app.function
+async def project_embeddings(values, n_neighbors):
+    if in_browser:
+        from js import Object
+        from pyodide.code import run_js
+        from pyodide.ffi import create_proxy, to_js
+
+        # umap-js runs in the notebook's worker and needs no Numba/LLVM build.
+        module = await run_js("import('https://cdn.jsdelivr.net/npm/umap-js@1.4.0/+esm')")
+        random = create_proxy(np.random.default_rng(42).random)
+        try:
+            options = to_js({"nNeighbors": n_neighbors, "nComponents": 2, "minDist": 0.1,
+                             "random": random}, dict_converter=Object.fromEntries)
+            points = module.UMAP.new(options).fit(to_js(values.tolist()))
+            return np.asarray(points.to_py())
+        finally:
+            random.destroy()
+
+    from umap import UMAP
+
+    return UMAP(n_components=2, n_neighbors=n_neighbors, min_dist=0.1,
+                random_state=42, n_jobs=1).fit_transform(values)
+
+
 @app.cell
-def _(embeddings, healthy_test, neighbors, rec):
+async def _(embeddings, healthy_test, neighbors, rec):
     import plotly.graph_objects as go
     from sklearn.cluster import KMeans
-    from umap import UMAP
 
     test_ids = rec[healthy_test]
     _standard = StandardScaler().fit_transform(embeddings[healthy_test])
-    xy = UMAP(n_components=2, n_neighbors=neighbors.value, min_dist=0.1, random_state=42, n_jobs=1).fit_transform(_standard)
+    xy = await project_embeddings(_standard, neighbors.value)
     _kmeans = KMeans(n_clusters=3, n_init=20, random_state=42).fit(xy)
     cluster_ids = _kmeans.labels_
     representatives = []
