@@ -429,15 +429,15 @@ def _():
         "lr": mo.ui.dropdown({"0.0003": 3e-4, "0.001": 1e-3, "0.003": 3e-3}, value="0.001", label="Learning rate"),
         "loss": mo.ui.dropdown(["Peak-weighted MSE", "MSE"], value="Peak-weighted MSE", label="Training loss"),
         "deeper": mo.ui.checkbox(label="Add a hidden layer to the encoder and decoder"),
-        "epochs": mo.ui.dropdown({"Baseline · 40 + 25 epochs": (40, 25), "Short · 8 + 4 epochs": (8, 4)},
-                                 value="Baseline · 40 + 25 epochs", label="Training schedule"),
+        "epochs": mo.ui.dropdown({"Baseline · 40 epochs": 40, "Short · 8 epochs": 8},
+                                 value="Baseline · 40 epochs", label="Training schedule"),
     }).form(submit_button_label="Train autoencoder")
     mo.vstack([mo.md("""
     ## Learn a healthy vibration spectrum
 
     Each sensor contributes 157 Welch bins from 1 to 40 Hz. The encoder compresses both
-    spectra into one latent vector. Fit the full network on healthy training data, then freeze
-    the encoder and refine the decoder. Each stage restores its best healthy validation checkpoint.
+    spectra into one latent vector. Train the encoder and decoder together on healthy recordings.
+    The checkpoint with the lowest healthy validation loss supplies the reconstructions and embeddings.
 
     🟩 **Change one setting.** Predict what happens to validation error when you halve the latent
     dimension. Train, record the result, then try a different learning rate or loss.
@@ -480,28 +480,25 @@ def train_autoencoder(log_spectra, fit, validate, config):
         return (weights * residual.square()).mean()
 
     history = []
-    for stage, epochs in zip(("Full model", "Decoder only"), config["epochs"]):
-        if stage == "Decoder only":
-            encoder.requires_grad_(False)
-        opt = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad), lr=config["lr"])
-        best_loss = np.inf
-        for epoch in range(1, epochs + 1):
-            model.train()
-            total = 0.0
-            for ids in torch.randperm(len(train)).split(64):
-                opt.zero_grad()
-                objective = loss(train[ids])
-                objective.backward()
-                opt.step()
-                total += objective.item() * len(ids)
-            model.eval()
-            with torch.no_grad():
-                val = loss(valid).item()
-            history.append((stage, epoch, total / len(train), val))
-            if val < best_loss:
-                best_loss = val
-                checkpoint = copy.deepcopy(model.state_dict())
-        model.load_state_dict(checkpoint)
+    opt = torch.optim.AdamW(model.parameters(), lr=config["lr"])
+    best_loss = np.inf
+    for epoch in range(1, config["epochs"] + 1):
+        model.train()
+        total = 0.0
+        for ids in torch.randperm(len(train)).split(64):
+            opt.zero_grad()
+            objective = loss(train[ids])
+            objective.backward()
+            opt.step()
+            total += objective.item() * len(ids)
+        model.eval()
+        with torch.no_grad():
+            val = loss(valid).item()
+        history.append((epoch, total / len(train), val))
+        if val < best_loss:
+            best_loss = val
+            checkpoint = copy.deepcopy(model.state_dict())
+    model.load_state_dict(checkpoint)
 
     with torch.inference_mode():
         embeddings = encoder(x - center)
@@ -509,7 +506,7 @@ def train_autoencoder(log_spectra, fit, validate, config):
         measured = 10 ** x
         score = (measured - reconstructed).square().mean((1, 2)).sqrt() / measured.square().mean((1, 2)).sqrt().clamp_min(1e-12)
     return embeddings.numpy(), reconstructed.numpy(), score.numpy(), pd.DataFrame(
-        history, columns=["Stage", "Epoch", "Training", "Validation"]
+        history, columns=["Epoch", "Training", "Validation"]
     )
 
 
@@ -518,12 +515,18 @@ def _(fit, log_spectra, training_form, validate):
     mo.stop(training_form.value is None, mo.md("Press **Train autoencoder** to inspect reconstructions and discover loads."))
     with mo.status.spinner("Training the CPU autoencoder"):
         embeddings, reconstructed, ae_scores, history = train_autoencoder(log_spectra, fit, validate, training_form.value)
-    _fig = Figure(figsize=(9, 3), layout="constrained")
-    for _ax, (_name, _rows) in zip(_fig.subplots(1, 2), history.groupby("Stage", sort=False)):
-        _ax.plot(_rows.Epoch, _rows.Training, label="Training")
-        _ax.plot(_rows.Epoch, _rows.Validation, label="Validation")
-        _ax.set(title=_name, xlabel="Epoch", ylabel="Objective")
-        _ax.legend()
+    _fig = Figure(figsize=(9, 3.8), layout="constrained")
+    _ax = _fig.subplots()
+    _curves = history.set_index("Epoch")
+    _curves.plot(ax=_ax)
+    _ax.set(title="Autoencoder training", ylabel="Loss")
+    _ax.legend(loc="upper left")
+    _zoom = _ax.inset_axes([0.60, 0.48, 0.36, 0.38])
+    _tail = _curves.tail(min(10, len(_curves) // 2))
+    _tail.plot(ax=_zoom, legend=False)
+    _zoom.set(xlabel="", title=f"Last {len(_tail)} epochs")
+    _zoom.tick_params(labelsize=8)
+    _ax.indicate_inset_zoom(_zoom, edgecolor="gray")
     mo.vstack([_fig, mo.md(f"Mean relative RMS error on healthy validation recordings: **{ae_scores[validate].mean():.3f}**.")])
     return ae_scores, embeddings, reconstructed
 
