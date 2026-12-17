@@ -1,5 +1,7 @@
 # AI-for-SHM
 
+[Open the interactive bridge monitoring lab in Molab](https://molab.marimo.io/github/YacineBelHadj/AI-for-SHM/blob/molab-bridge-lab/notebooks/bridge_monitoring_molab.py/wasm)
+
 ## Run the bridge-monitoring notebook
 
 From the project directory, set up the locked environment and register its Jupyter kernel. The dev container runs this command automatically.
