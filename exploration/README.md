@@ -1,12 +1,12 @@
 # Bridge-1D
 
-[Open the interactive notebook in Molab](https://molab.marimo.io/github/YacineBelHadj/AI-for-SHM/blob/bridge-1d/exploration/bridge_1d.py/wasm)
-
 **Can you tell a cyclist, a runner and wind apart from four seconds of acceleration?**
 
 This marimo notebook adapts the two experiments in [Vincent’s MNIST-1D notebook](https://molab.marimo.io/notebooks/nb_Xx5QTDJevPJW5TsUo6Kbkn) to the simulated footbridge from [AI for SHM](https://github.com/YacineBelHadj/AI-for-SHM/blob/e5a37e56b31c8d68a394ed8041d29044d7ebdbc9/notebooks/bridge_monitoring_ae.ipynb).
 
 ## Run the notebook
+
+In [Molab](https://molab.marimo.io/), import `bridge_1d.py` and run the notebook. If prompted, select the companion `bridge_1d.npz` data file. This also works when the notebook is separate from the repository.
 
 Keep `bridge_1d.npz` beside `bridge_1d.py`. From this folder, run the following command with [uv](https://docs.astral.sh/uv/).
 

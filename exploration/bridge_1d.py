@@ -58,22 +58,39 @@ async def _():
     # The companion script computes these summaries from the original Zarr cache.
     _file = "bridge_1d.npz"
     _url = "https://raw.githubusercontent.com/YacineBelHadj/AI-for-SHM/bridge-1d/exploration/" + _file
+    archive = None
     if sys.platform == "emscripten":
         from pyodide.http import pyfetch as _fetch
+        from pyodide.ffi import JsException as _JsException
 
-        _response = await _fetch(_url)
-        _response.raise_for_status()
-        _archive = await _response.bytes()
+        try:
+            _response = await _fetch(_url)
+            if _response.ok:
+                archive = await _response.bytes()
+        except (OSError, _JsException):
+            pass  # An uploaded notebook can also use its companion file directly.
     else:
         _local = Path(__file__).resolve().with_name(_file)
         if _local.is_file():
-            _archive = _local.read_bytes()
+            archive = _local.read_bytes()
         else:
             from urllib.request import urlopen as _urlopen
 
-            with _urlopen(_url, timeout=30) as _response:
-                _archive = _response.read()
+            try:
+                with _urlopen(_url, timeout=20) as _response:
+                    archive = _response.read()
+            except OSError:
+                pass
 
+    upload = mo.ui.file(filetypes=[".npz"], label="Choose bridge_1d.npz")
+    mo.vstack([mo.md("**Load the companion data.** Select `bridge_1d.npz` from the exploration folder."), upload]) if archive is None else None
+    return archive, upload
+
+
+@app.cell(hide_code=True)
+def _(archive, upload):
+    _archive = archive if archive is not None else upload.contents()
+    mo.stop(_archive is None)
     with np.load(io.BytesIO(_archive), allow_pickle=False) as _data:
         means, strengths = _data["mean"], _data["rms"]
         labels, examples = _data["labels"].astype(int), _data["examples"]
